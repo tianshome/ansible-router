@@ -1,0 +1,8 @@
+---
+- name: Generate bgp_communities.csv from inventory data
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  roles:
+    - bgp_communities

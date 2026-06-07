@@ -1,0 +1,6 @@
+#!/usr/sbin/nft -f
+# Ansible managed base nftables config. All concrete rules live in {{ nftables_include_dir }}.
+
+flush ruleset
+
+include "{{ nftables_include_dir }}/*.nft"

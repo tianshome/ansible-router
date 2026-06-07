@@ -1,0 +1,32 @@
+# This file is managed by Ansible. Do not edit manually.
+{% set ibgp_loopback = (ibgp.loopback if ibgp is defined else None) %}
+network:
+  version: 2
+  renderer: {{ netplan_renderer }}
+  ethernets:
+{% set filtered_interfaces = static_interfaces | filter_overlapping_subnets(ibgp_loopback, ipv4_src) %}
+{% for iface in filtered_interfaces %}
+{% set addrs = iface.addresses | default([]) %}
+{% if addrs | length > 0 %}
+    {{ iface.name }}:
+      dhcp4: false
+      dhcp6: false
+      link-local: [ipv6]
+      addresses:
+{% for addr in addrs %}
+        - "{{ addr }}"
+{% endfor %}
+{% set gateway6 = iface.gateway6 | default(None) %}
+{% if gateway6 %}
+      gateway6: "{{ gateway6 }}"
+{% endif %}
+{% set dns_list = iface.dns | default(default_dns6) %}
+{% if dns_list and dns_list | length > 0 %}
+      nameservers:
+        addresses:
+{% for dns in dns_list %}
+          - "{{ dns }}"
+{% endfor %}
+{% endif %}
+{% endif %}
+{% endfor %}

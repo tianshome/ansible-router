@@ -1,0 +1,34 @@
+[Unit]
+Description=Looking Glass Agent ({{ lg_agent_id }})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart={{ lg_binary_path }} \
+  -worker-url {{ lg_worker_url }} \
+  -secret {{ lg_secret }} \
+  -pubkey "{{ lg_pubkey }}" \
+  -agent-id {{ lg_agent_id }} \
+  -display-name "{{ lg_display_name }}" \
+{% if lg_source_v4 %}
+  -source-v4 {{ lg_source_v4 }} \
+{% endif %}
+{% if lg_source_v6 %}
+  -source-v6 {{ lg_source_v6 }} \
+{% endif %}
+{% if lg_agent_address %}
+  -agent-address {{ lg_agent_address }} \
+{% endif %}
+{% if lg_babel_report_interval %}
+  -babel-report-interval {{ lg_babel_report_interval }} \
+{% endif %}
+{% if lg_babel_sample_interval %}
+  -babel-sample-interval {{ lg_babel_sample_interval }} \
+{% endif %}
+
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

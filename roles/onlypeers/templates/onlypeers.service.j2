@@ -1,0 +1,25 @@
+[Unit]
+Description=OnlyPeers FastAPI (uvicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ onlypeers_user }}
+Group={{ onlypeers_group }}
+WorkingDirectory={{ onlypeers_app_dir }}
+Environment=ROUTER_RDNS={{ onlypeers_router_rdns }}
+{% if onlypeers_traceroute_fwmark %}
+Environment=TRACEROUTE_FWMARK={{ onlypeers_traceroute_fwmark }}
+{% endif %}
+Environment=PYTHONUNBUFFERED=1
+ExecStart={{ onlypeers_venv_path }}/bin/uvicorn onlypeers:app --host {{ onlypeers_host }} --port {{ onlypeers_uvicorn_port }}
+Restart=on-failure
+RestartSec=3
+{% if onlypeers_user != 'root' and (onlypeers_uvicorn_port | int) < 1024 %}
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+{% endif %}
+
+[Install]
+WantedBy=multi-user.target

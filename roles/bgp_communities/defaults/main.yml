@@ -1,0 +1,6 @@
+---
+# Local path (on the Ansible control node) to write the generated BGP communities CSV.
+bgp_communities_output_path: "{{ playbook_dir }}/output/bgp_communitites.csv"
+
+# Group of hosts to export; defaults to the "routers" group if present.
+bgp_communities_inventory_group: routers

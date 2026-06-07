@@ -1,0 +1,8 @@
+---
+- name: Render bird.conf locally for all routers
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  roles:
+    - bird3_local

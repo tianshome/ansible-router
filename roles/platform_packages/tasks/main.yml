@@ -1,0 +1,71 @@
+---
+- name: Ensure platform is defined for package install
+  ansible.builtin.assert:
+    that:
+      - platform is defined
+      - platform | length > 0
+    fail_msg: "Inventory must define a non-empty platform value for each router."
+
+- name: Resolve platform package directory
+  ansible.builtin.set_fact:
+    platform_packages_dir: "{{ platform_packages_root }}/{{ platform }}"
+
+- name: Check platform package directory exists
+  ansible.builtin.stat:
+    path: "{{ platform_packages_dir }}"
+  delegate_to: localhost
+  register: platform_packages_dir_stat
+
+- name: Fail when platform package directory is missing
+  ansible.builtin.fail:
+    msg: "No package directory found for platform {{ platform }} at {{ platform_packages_dir }}."
+  when:
+    - not platform_packages_dir_stat.stat.exists or not platform_packages_dir_stat.stat.isdir
+
+- name: Discover platform packages
+  ansible.builtin.find:
+    paths: "{{ platform_packages_dir }}"
+    file_type: file
+  delegate_to: localhost
+  register: platform_packages_found
+
+- name: Fail when no platform packages are found
+  ansible.builtin.fail:
+    msg: "No packages found for platform {{ platform }} in {{ platform_packages_dir }}."
+  when: platform_packages_found.matched | default(0) | int == 0
+
+- name: Split platform packages by type
+  ansible.builtin.set_fact:
+    platform_packages_deb: "{{ platform_packages_found.files | selectattr('path', 'search', '\\.deb$') | list }}"
+    platform_packages_unsupported: "{{ platform_packages_found.files | rejectattr('path', 'search', '\\.deb$') | list }}"
+
+- name: Fail on unsupported platform package types
+  ansible.builtin.fail:
+    msg: >-
+      Unsupported package types found for platform {{ platform }}:
+      {{ platform_packages_unsupported | map(attribute='path') | list }}
+  when: platform_packages_unsupported | length > 0
+
+- name: Ensure package staging directory exists
+  ansible.builtin.file:
+    path: "{{ platform_packages_stage_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Copy platform packages to router
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "{{ platform_packages_stage_dir }}/{{ item.path | basename }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ platform_packages_deb | sort(attribute='path') }}"
+
+- name: Install platform deb packages
+  ansible.builtin.apt:
+    allow_downgrade: true
+    deb: "{{ platform_packages_stage_dir }}/{{ item.path | basename }}"
+    state: present
+  loop: "{{ platform_packages_deb | sort(attribute='path') }}"

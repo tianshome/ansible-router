@@ -1,0 +1,78 @@
+# Example: iBGP Route Reflector Client (Region A border router)
+router_id: 192.0.2.10
+router_ld2_id: 10
+router_name: client1
+
+router_rdns: client1
+ipv4_src: 192.0.2.10
+
+looking_glass:
+  display_name: "Region A, Client1 (Border)"
+  source_v4: 192.0.2.10
+  source_v6: 2001:db8:1::10
+
+v4_border: true
+v6_border: true
+
+# --- iBGP Route Reflector Client Configuration ---
+# This router is an RR client. Both rr1 and rr2 have it listed as an
+# rr_client, so it receives routes from both reflectors.
+# It does NOT have its own rr_cluster_id or rr_clients.
+ibgp:
+  loopback: fd00::10/128
+  export_filters:
+    - interface: eth0
+
+# --- eBGP Example: Upstream Transit ---
+# This border router has an eBGP session to an upstream provider.
+# Replace with your own upstream sessions.
+ebgp:
+  - name: upstream_v6
+    local_as: 64513
+    src: 2001:db8:1::10
+    neighbor: 2001:db8:ffff::1
+    neighbor_as: 64515
+    password: YOUR_PASSWORD_HERE
+    imported_bgp_masks:
+      # Accept routes from upstream and their customers
+      - "[= * 64515 =]"
+      - "[= * 64515 ? =]"
+    rejected_bgp_masks:
+      # Example: reject known problematic ASNs
+      # - "[= * 65000 * =]"
+
+  - name: upstream_v4
+    local_as: 64513
+    src: 192.0.2.10
+    neighbor: 192.0.2.254
+    neighbor_as: 64515
+    password: YOUR_PASSWORD_HERE
+    imported_bgp_masks:
+      - "[= * 64515 =]"
+      - "[= * 64515 ? =]"
+
+# --- Babel IGP ---
+babel:
+  area: 0
+  interfaces:
+    - name: tap_region_a
+      neighbors:
+        # rr1 (route reflector for Region A)
+        - fe80::1
+
+# --- Static Interfaces ---
+static_interfaces:
+  - name: tap_region_a
+    addresses:
+      - 2001:db8:1:0:10::1/96
+      - 192.0.2.10/24
+
+  - name: lo
+    addresses:
+      - 2001:db8:1::10/128
+      # Anycast addresses announced via eBGP
+      - 2001:db8:1::/48
+      - 2001:db8:1::1/48
+
+geofeed:
+  location: US,US-NY,New York,10001

@@ -1,0 +1,119 @@
+# Global defaults for all routers
+device_scan_time: 5
+
+# Adjust if your service name is different (e.g. bird2, bird3)
+bird_service_name: bird
+bird_config_path: /etc/bird/bird.conf
+bird_config_dir: /etc/bird
+
+# Babel defaults
+babel_default_interface_type: tunnel
+# discourages excessive local hand-offs
+babel_rxcost: 3
+babel_rtt_cost: 512
+babel_rtt_min: 1ms
+babel_rtt_max: 512ms
+
+# BGP defaults
+bgp_enabled: true
+bgp_asn: 64512  # private ASN — replace with your own
+bgp_kernel_table_id: 789
+ebgp_announced_kernel_table_id: 800
+local_only_table_id: 253
+
+# Routes imported from ebgp to transport via our backbone.
+# Cold-potato routes are preferred and carried across the backbone
+# to the nearest egress point.
+cold_potato_preference: 1500
+cold_potato_asn: 64513  # replace with your cold-potato ASN
+cold_potato_community_learned_from: 126  # LD1 value identifying learned routes
+cold_potato_rejected_ld1: 310  # LD1 value for routes rejected locally
+
+# All other routes — should be lower than cold_potato_preference.
+# These are egressed at the nearest ebgp "border" router.
+hot_potato_preference: 1000
+
+# LAN prefixes — replace with your own internal prefix list
+prefixes_v4:
+  - 192.0.2.0/24+
+  - 198.51.100.0/24+
+  - 203.0.113.0/24+
+  - 10.0.0.0/8+
+
+prefixes_v6:
+  - 2001:db8:1::/48+
+  - 2001:db8:2::/48
+  - fd00::/64+
+
+# prefixes that can be announced to upstream — replace with your own
+announced_v4:
+  - 192.0.2.0/24
+
+announced_v6:
+  - 2001:db8:1::/48
+  # - 2001:db8:2::/48
+
+iproute2_iprules:
+  - name: "table789-from-locals"
+    table: 789
+    pref: 11788
+    subnets_v4:
+      - 192.0.2.0/24
+      - 198.51.100.0/24
+      - 203.0.113.0/24
+      - 10.0.0.0/8
+    subnets_v6:
+      - 2001:db8:1::/48
+      - 2001:db8:2::/48
+      - fd00::/64
+
+  - name: "table789-fwmark"
+    table: 789
+    pref: 11788
+    fwmark: 789
+    subnets_v4:
+      - 0.0.0.0/0
+    subnets_v6:
+      - ::/0
+
+  # local-only routes take precedence
+  - name: "table253-from-locals"
+    table: 253
+    pref: 11787
+    subnets_v4:
+      - 192.0.2.0/24
+      - 198.51.100.0/24
+      - 203.0.113.0/24
+      - 10.0.0.0/8
+    subnets_v6:
+      - ::/0
+
+# Geofeed and rDNS
+geofeed:
+  # Replace with your own announced subnets
+  included_subnets:
+    - 2001:db8:1::/48
+    - 2001:db8:2::/48
+  overrides:
+    # Override anycast addresses with a specific location
+    # - location: "US,US-NY,New York,10001"
+    #   included_subnets:
+    #     - 2001:db8:1::/128
+    #     - 2001:db8:1::1/128
+
+rdns_base_domain: "example.com"  # replace with your domain
+rdns_overrides:
+  # Override rDNS for anycast addresses (optional)
+  # - rdns: "anycast.example.com"
+  #   addresses_v6:
+  #     - 2001:db8:1::
+  #     - 2001:db8:1::1
+
+onlypeers_traceroute_fwmark: 789
+
+# Looking Glass Agent — replace with your own worker URL and credentials
+lg_worker_url: https://lg.example.com/
+lg_secret: YOUR_LG_SECRET_HERE
+lg_pubkey: "YOUR_LG_SSH_PUBKEY_HERE"
+babel_report_interval: 1m
+babel_sample_interval: 20s

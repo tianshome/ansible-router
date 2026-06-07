@@ -1,0 +1,18 @@
+---
+- name: Generate netplan configs
+  ansible.builtin.command: netplan generate
+  become: true
+  when: ansible_distribution == 'Ubuntu'
+  notify: Reload systemd-networkd
+
+- name: Reload systemd-networkd
+  ansible.builtin.shell: |
+    networkctl reload 2>/dev/null || systemctl kill -s HUP systemd-networkd
+  become: true
+  when: ansible_distribution == 'Ubuntu'
+
+- name: Restart networking (Debian)
+  ansible.builtin.service:
+    name: networking
+    state: restarted
+  when: ansible_distribution == 'Debian'

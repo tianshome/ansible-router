@@ -1,0 +1,27 @@
+name: BIRD config CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ansible bird2 || sudo apt-get install -y ansible bird
+
+      - name: Ansible syntax check
+        run: |
+          ansible-playbook --syntax-check routing.yml
+
+      # In a real environment you would also run BIRD parse-only checks
+      # against rendered configs. That typically requires a layout that
+      # matches your target systems.

@@ -1,0 +1,136 @@
+- name: Initialize managed ip rule state
+  ansible.builtin.set_fact:
+    iproute2_desired_rules: []
+
+- name: Collect desired IPv4 from rules
+  ansible.builtin.set_fact:
+    iproute2_desired_rules: >-
+      {{
+        iproute2_desired_rules
+        + [(
+          {
+            'family': 'v4',
+            'pref': item.0.pref,
+            'table': item.0.table,
+            'direction': 'from',
+            'cidr': item.1
+          }
+          | combine(item.0.fwmark is defined | ternary({'fwmark': item.0.fwmark}, {}))
+        )]
+      }}
+  loop: "{{ iproute2_iprules | subelements('subnets_v4') }}"
+  loop_control:
+    label: "{{ item.0.name }} from {{ item.1 }}"
+
+- name: Collect desired IPv4 to rules
+  ansible.builtin.set_fact:
+    iproute2_desired_rules: >-
+      {{
+        iproute2_desired_rules
+        + [(
+          {
+            'family': 'v4',
+            'pref': item.0.pref,
+            'table': item.0.table,
+            'direction': 'to',
+            'cidr': item.1
+          }
+          | combine(item.0.fwmark is defined | ternary({'fwmark': item.0.fwmark}, {}))
+        )]
+      }}
+  loop: "{{ iproute2_iprules | subelements('subnets_v4') }}"
+  loop_control:
+    label: "{{ item.0.name }} to {{ item.1 }}"
+
+- name: Collect desired IPv6 from rules
+  ansible.builtin.set_fact:
+    iproute2_desired_rules: >-
+      {{
+        iproute2_desired_rules
+        + [(
+          {
+            'family': 'v6',
+            'pref': item.0.pref,
+            'table': item.0.table,
+            'direction': 'from',
+            'cidr': item.1
+          }
+          | combine(item.0.fwmark is defined | ternary({'fwmark': item.0.fwmark}, {}))
+        )]
+      }}
+  loop: "{{ iproute2_iprules | subelements('subnets_v6') }}"
+  loop_control:
+    label: "{{ item.0.name }} from {{ item.1 }}"
+
+- name: Collect desired IPv6 to rules
+  ansible.builtin.set_fact:
+    iproute2_desired_rules: >-
+      {{
+        iproute2_desired_rules
+        + [(
+          {
+            'family': 'v6',
+            'pref': item.0.pref,
+            'table': item.0.table,
+            'direction': 'to',
+            'cidr': item.1
+          }
+          | combine(item.0.fwmark is defined | ternary({'fwmark': item.0.fwmark}, {}))
+        )]
+      }}
+  loop: "{{ iproute2_iprules | subelements('subnets_v6') }}"
+  loop_control:
+    label: "{{ item.0.name }} to {{ item.1 }}"
+
+- name: Persist managed ip rule manifest
+  ansible.builtin.copy:
+    dest: "{{ iproute2_rules_manifest_path }}"
+    content: "{{ iproute2_desired_rules | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  register: iproute2_rules_manifest_result
+
+- name: Install iproute2 rules apply script
+  ansible.builtin.template:
+    src: apply-iproute2-rules.j2
+    dest: "{{ iproute2_rules_apply_script_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  register: iproute2_rules_apply_script_result
+
+- name: Install iproute2 rules cleanup script
+  ansible.builtin.template:
+    src: cleanup-iproute2-rules.j2
+    dest: "{{ iproute2_rules_cleanup_script_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Apply iproute2 rules immediately
+  ansible.builtin.command: >
+    {{ iproute2_rules_apply_script_path }}
+    {{ iproute2_rules_manifest_path }}
+    {{ iproute2_rules_state_path }}
+  changed_when: false
+
+- name: Ensure systemd drop-in directory for networking service
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ iproute2_rules_networking_service_name }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: ansible_service_mgr == 'systemd'
+  notify: Reload systemd
+
+- name: Register iproute2 rules apply script on networking service start
+  ansible.builtin.template:
+    src: iproute2-rules-networking.service.j2
+    dest: "/etc/systemd/system/{{ iproute2_rules_networking_service_name }}.service.d/10-iproute2-rules.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_service_mgr == 'systemd'
+  notify: Reload systemd

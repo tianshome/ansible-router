@@ -1,0 +1,35 @@
+# This file is managed by Ansible. Do not edit manually.
+{% set ibgp_loopback = (ibgp.loopback if ibgp is defined else None) %}
+{% set filtered_interfaces = static_interfaces | filter_overlapping_subnets(ibgp_loopback, ipv4_src) %}
+{% for iface in filtered_interfaces %}
+{% if iface.addresses | length == 0 %}
+# {{ iface.name }} has no addresses defined, skipping
+{% else %}
+{% set primary = iface.addresses[0] %}
+{% set parts = primary.split('/') %}
+{% set primary_addr = parts[0] %}
+{% set primary_prefix = parts[1] if parts | length > 1 else '64' %}
+
+auto {{ iface.name }}
+iface {{ iface.name }} inet6 static
+    address {{ primary_addr }}
+    netmask {{ primary_prefix }}
+{% set gateway6 = iface.gateway6 | default(None) %}
+{% if gateway6 %}
+    gateway {{ gateway6 }}
+{% endif %}
+{% set dns_list = iface.dns | default(default_dns6) %}
+{% if dns_list and dns_list | length > 0 %}
+    dns-nameservers {{ dns_list | join(' ') }}
+{% endif %}
+
+{% if iface.addresses | length > 1 %}
+    # Additional IPv6 addresses
+{% for extra in iface.addresses[1:] %}
+    up   ip addr add {{ extra }} dev {{ iface.name }}
+    down ip addr del {{ extra }} dev {{ iface.name }}
+{% endfor %}
+{% endif %}
+
+{% endif %}
+{% endfor %}

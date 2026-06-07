@@ -1,0 +1,40 @@
+---
+onlypeers_app_dir: /opt/onlypeers
+onlypeers_app_path: "{{ onlypeers_app_dir }}/onlypeers.py"
+onlypeers_app_source: "{{ playbook_dir }}/onlypeers.py"
+
+onlypeers_ssl_dir: /etc/onlypeers/ssl
+onlypeers_ssl_source_dir: "{{ playbook_dir }}/assets/ssl"
+onlypeers_ssl_key_path: "{{ onlypeers_ssl_dir }}/privkey.pem"
+onlypeers_ssl_cert_path: "{{ onlypeers_ssl_dir }}/fullchain.pem"
+onlypeers_ssl_certkey_path: "{{ onlypeers_ssl_dir }}/certkey.pem"
+
+onlypeers_venv_path: "{{ onlypeers_app_dir }}/venv"
+onlypeers_host: "127.0.0.1"
+onlypeers_port: 443
+onlypeers_uvicorn_port: 8000
+
+onlypeers_nginx_conf_path: /etc/nginx/sites-available/onlypeers.conf
+onlypeers_nginx_enabled_path: /etc/nginx/sites-enabled/onlypeers.conf
+onlypeers_nginx_service_name: nginx
+onlypeers_nginx_server_name: "onlypeers.example.com"  # replace with your domain
+
+onlypeers_user: root
+onlypeers_group: root
+onlypeers_service_name: onlypeers
+
+onlypeers_system_packages:
+  - python3
+  - python3-venv
+  - python3-pip
+  - traceroute
+  - nginx
+
+onlypeers_pip_packages:
+  - fastapi
+  - uvicorn
+
+onlypeers_pip_extra_args: ""
+
+onlypeers_router_rdns: "{{ router_rdns | default('') }}"
+onlypeers_traceroute_fwmark: ""

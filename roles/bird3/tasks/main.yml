@@ -1,0 +1,33 @@
+---
+- name: Ensure bird config directory exists
+  file:
+    path: "{{ bird_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render BIRD config from template
+  template:
+    src: bird.conf.j2
+    dest: "{{ bird_config_path }}"
+    owner: root
+    group: root
+    mode: "0666"
+
+- name: Validate BIRD config syntax (parse only)
+  command: bird -p -c "{{ bird_config_path }}"
+  register: bird_validate
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Reload BIRD service to apply new config
+  service:
+    name: "{{ bird_service_name }}"
+    state: reloaded
+    # state: restarted
+
+  when:
+    - not ansible_check_mode
+    - bird_validate is defined
+    - bird_validate.rc == 0

@@ -1,0 +1,91 @@
+---
+- name: Skip role when looking_glass is not defined
+  ansible.builtin.meta: end_role
+  when: looking_glass is not defined
+
+- name: Ensure systemd is available
+  ansible.builtin.assert:
+    that:
+      - ansible_service_mgr == 'systemd'
+    fail_msg: "looking_glass role currently supports systemd-managed routers only."
+
+- name: Ensure router_name is defined
+  ansible.builtin.assert:
+    that:
+      - router_name is defined
+      - router_name | length > 0
+    fail_msg: "router_name must be defined in host_vars for looking_glass."
+
+- name: Ensure looking_glass has required fields
+  ansible.builtin.assert:
+    that:
+      - looking_glass.display_name is defined
+      - looking_glass.display_name | length > 0
+    fail_msg: "looking_glass.display_name must be defined in host_vars."
+
+- name: Ensure shared group_vars are defined
+  ansible.builtin.assert:
+    that:
+      - lg_worker_url is defined
+      - lg_worker_url | length > 0
+      - lg_secret is defined
+      - lg_secret | length > 0
+      - lg_pubkey is defined
+      - lg_pubkey | length > 0
+    fail_msg: "lg_worker_url, lg_secret, and lg_pubkey must be defined in group_vars/all.yml."
+
+- name: Ensure platform is defined
+  ansible.builtin.assert:
+    that:
+      - platform is defined
+      - platform | length > 0
+    fail_msg: "platform must be defined in inventory for each router."
+
+- name: Resolve platform binary path
+  ansible.builtin.set_fact:
+    lg_platform_binary_path: "{{ lg_binary_root }}/{{ platform }}/{{ lg_binary_name }}"
+
+- name: Check platform binary exists locally
+  ansible.builtin.stat:
+    path: "{{ lg_platform_binary_path }}"
+  delegate_to: localhost
+  register: lg_binary_stat
+
+- name: Fail when platform binary is missing
+  ansible.builtin.fail:
+    msg: "No lg-agent binary found for platform {{ platform }} at {{ lg_platform_binary_path }}."
+  when: not lg_binary_stat.stat.exists
+
+- name: Ensure install directory exists
+  ansible.builtin.file:
+    path: "{{ lg_install_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Copy lg-agent binary
+  ansible.builtin.copy:
+    src: "{{ lg_platform_binary_path }}"
+    dest: "{{ lg_binary_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart lg-agent
+
+- name: Install lg-agent systemd service
+  ansible.builtin.template:
+    src: lg-agent.service.j2
+    dest: "/etc/systemd/system/{{ lg_service_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart lg-agent
+
+- name: Ensure lg-agent service is enabled and running
+  ansible.builtin.systemd:
+    name: "{{ lg_service_name }}"
+    enabled: true
+    state: started

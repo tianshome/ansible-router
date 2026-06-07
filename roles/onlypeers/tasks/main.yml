@@ -1,0 +1,146 @@
+---
+- name: Ensure systemd is available
+  ansible.builtin.assert:
+    that:
+      - ansible_service_mgr == 'systemd'
+    fail_msg: "onlypeers role currently supports systemd-managed routers only."
+
+- name: Ensure router rDNS is defined
+  ansible.builtin.assert:
+    that:
+      - onlypeers_router_rdns is defined
+      - onlypeers_router_rdns | length > 0
+    fail_msg: "Set router_rdns for each router in host_vars to enable onlypeers."
+
+- name: Validate onlypeers sources exist
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  delegate_to: localhost
+  register: onlypeers_sources_stat
+  loop:
+    - "{{ onlypeers_app_source }}"
+    - "{{ onlypeers_ssl_source_dir }}/fullchain.pem"
+    - "{{ onlypeers_ssl_source_dir }}/privkey.pem"
+    - "{{ onlypeers_ssl_source_dir }}/certkey.pem"
+
+- name: Fail when onlypeers sources are missing
+  ansible.builtin.fail:
+    msg: "Missing onlypeers source file: {{ item.item }}"
+  when: not item.stat.exists
+  loop: "{{ onlypeers_sources_stat.results }}"
+
+- name: Ensure onlypeers system packages are installed
+  ansible.builtin.apt:
+    name: "{{ onlypeers_system_packages }}"
+    state: present
+  when: onlypeers_system_packages | length > 0
+
+- name: Ensure onlypeers app directory exists
+  ansible.builtin.file:
+    path: "{{ onlypeers_app_dir }}"
+    state: directory
+    owner: "{{ onlypeers_user }}"
+    group: "{{ onlypeers_group }}"
+    mode: "0755"
+
+- name: Ensure onlypeers ssl directory exists
+  ansible.builtin.file:
+    path: "{{ onlypeers_ssl_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install onlypeers app
+  ansible.builtin.copy:
+    src: "{{ onlypeers_app_source }}"
+    dest: "{{ onlypeers_app_path }}"
+    owner: "{{ onlypeers_user }}"
+    group: "{{ onlypeers_group }}"
+    mode: "0644"
+  notify: Restart onlypeers
+
+- name: Install onlypeers ssl certificate
+  ansible.builtin.copy:
+    src: "{{ onlypeers_ssl_source_dir }}/fullchain.pem"
+    dest: "{{ onlypeers_ssl_cert_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Restart onlypeers
+    - Reload nginx
+
+- name: Install onlypeers ssl key
+  ansible.builtin.copy:
+    src: "{{ onlypeers_ssl_source_dir }}/privkey.pem"
+    dest: "{{ onlypeers_ssl_key_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  notify:
+    - Restart onlypeers
+    - Reload nginx
+
+- name: Install onlypeers ssl certkey
+  ansible.builtin.copy:
+    src: "{{ onlypeers_ssl_source_dir }}/certkey.pem"
+    dest: "{{ onlypeers_ssl_certkey_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Restart onlypeers
+    - Reload nginx
+
+- name: Install onlypeers NGINX site config
+  ansible.builtin.template:
+    src: onlypeers.nginx.conf.j2
+    dest: "{{ onlypeers_nginx_conf_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Ensure onlypeers NGINX site is enabled
+  ansible.builtin.file:
+    src: "{{ onlypeers_nginx_conf_path }}"
+    dest: "{{ onlypeers_nginx_enabled_path }}"
+    state: link
+  notify: Reload nginx
+
+- name: Ensure onlypeers virtualenv exists
+  ansible.builtin.command: "python3 -m venv {{ onlypeers_venv_path }}"
+  args:
+    creates: "{{ onlypeers_venv_path }}/bin/activate"
+
+- name: Install onlypeers Python dependencies
+  ansible.builtin.pip:
+    name: "{{ onlypeers_pip_packages }}"
+    virtualenv: "{{ onlypeers_venv_path }}"
+    virtualenv_command: "python3 -m venv"
+    extra_args: "{{ onlypeers_pip_extra_args }}"
+  notify: Restart onlypeers
+
+- name: Install onlypeers systemd service
+  ansible.builtin.template:
+    src: onlypeers.service.j2
+    dest: "/etc/systemd/system/{{ onlypeers_service_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart onlypeers
+
+- name: Ensure onlypeers service is enabled and running
+  ansible.builtin.systemd:
+    name: "{{ onlypeers_service_name }}"
+    enabled: true
+    state: started
+
+- name: Ensure NGINX is enabled and running
+  ansible.builtin.systemd:
+    name: "{{ onlypeers_nginx_service_name }}"
+    enabled: true
+    state: started

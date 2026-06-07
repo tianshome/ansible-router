@@ -1,0 +1,10 @@
+---
+nftables_conf_path: /etc/nftables.conf
+nftables_include_dir: /etc/nftables.d
+nftables_babel_rules_path: "{{ nftables_include_dir }}/20-babel-isolation.nft"
+nftables_announced_prefix_rules_path: "{{ nftables_include_dir }}/10-announced-prefix-protection.nft"
+nftables_icmp_ttl_rules_path: "{{ nftables_include_dir }}/15-icmp-ttl-snat.nft"
+nftables_src_nat_rules_path: "{{ nftables_include_dir }}/25-src-nat.nft"
+
+babel_udp_port: 6696
+babel_multicast_group: ff02::1:6

@@ -1,0 +1,78 @@
+---
+- name: Resolve Babel interface definitions from inventory
+  ansible.builtin.set_fact:
+    babel_interfaces_resolved: >-
+      {{
+        (babel | default({}, true)).interfaces
+        | default([])
+      }}
+
+- name: Ensure nftables include directory exists
+  ansible.builtin.file:
+    path: "{{ nftables_include_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy base nftables configuration with includes
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: "{{ nftables_conf_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: nftables_main_conf
+
+- name: Render Babel isolation ruleset
+  ansible.builtin.template:
+    src: babel-isolation.nft.j2
+    dest: "{{ nftables_babel_rules_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: babel_interfaces_resolved | length > 0
+  register: nftables_babel_rules
+
+- name: Render announced prefix protection ruleset
+  ansible.builtin.template:
+    src: announced-prefix-protection.nft.j2
+    dest: "{{ nftables_announced_prefix_rules_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: nftables_announced_prefix_rules
+
+- name: Render ICMP TTL expired SNAT ruleset
+  ansible.builtin.template:
+    src: icmp-ttl-snat.nft.j2
+    dest: "{{ nftables_icmp_ttl_rules_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ipv4_src is defined
+  register: nftables_icmp_ttl_rules
+
+- name: Render source NAT ruleset
+  ansible.builtin.template:
+    src: src-nat.nft.j2
+    dest: "{{ nftables_src_nat_rules_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ipv4_src is defined
+  register: nftables_src_nat_rules
+
+- name: Validate nftables syntax
+  ansible.builtin.command: nft -c -f "{{ nftables_conf_path }}"
+  register: nftables_validate
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Apply nftables configuration
+  ansible.builtin.command: nft -f "{{ nftables_conf_path }}"
+  when:
+    - not ansible_check_mode
+    - nftables_validate is defined
+    - nftables_validate.rc == 0
+    - nftables_main_conf is changed or (nftables_babel_rules is defined and nftables_babel_rules is changed) or (nftables_announced_prefix_rules is changed) or (nftables_icmp_ttl_rules is defined and nftables_icmp_ttl_rules is changed) or (nftables_src_nat_rules is defined and nftables_src_nat_rules is changed)

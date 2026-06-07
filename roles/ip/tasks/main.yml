@@ -1,0 +1,52 @@
+---
+- name: Ensure supported OS and version
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution in ['Ubuntu', 'Debian']
+      - (ansible_distribution == 'Ubuntu' and
+        ansible_distribution_version is version('20.04', '>='))
+        or
+        (ansible_distribution == 'Debian' and
+        ansible_distribution_version is version('12', '>='))
+    fail_msg: >
+      This playbook supports Ubuntu >= 20.04 and Debian >= 12 only.
+
+####################################################################
+# Ubuntu (Netplan)
+####################################################################
+- name: Deploy Netplan IP configuration (Ubuntu)
+  ansible.builtin.template:
+    src: netplan-static-ip.yaml.j2
+    dest: /etc/netplan/108-static-ip.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - ansible_distribution == 'Ubuntu'
+    - static_interfaces is defined
+    - static_interfaces | length > 0
+  notify: Generate netplan configs
+
+####################################################################
+# Debian (ifupdown / /etc/network/interfaces.d)
+####################################################################
+- name: Ensure /etc/network/interfaces includes interfaces.d (Debian)
+  ansible.builtin.lineinfile:
+    path: /etc/network/interfaces
+    regexp: '^source /etc/network/interfaces.d/\\*\\.cfg'
+    line: "source /etc/network/interfaces.d/*.cfg"
+    insertafter: EOF
+  when: ansible_distribution == 'Debian'
+
+- name: Deploy IP config into /etc/network/interfaces.d (Debian)
+  ansible.builtin.template:
+    src: interfaces.j2
+    dest: /etc/network/interfaces.d/108-static-ip.cfg
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - ansible_distribution == 'Debian'
+    - static_interfaces is defined
+    - static_interfaces | length > 0
+  notify: Restart networking (Debian)

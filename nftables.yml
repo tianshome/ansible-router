@@ -1,0 +1,6 @@
+---
+- name: Configure nftables firewall rules
+  hosts: routers
+  become: true
+  roles:
+    - nftables

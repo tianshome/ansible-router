@@ -1,0 +1,17 @@
+---
+- name: Ensure BGP communities output directory exists
+  ansible.builtin.file:
+    path: "{{ bgp_communities_output_path | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  run_once: true
+  when: (bgp_communities_output_path | dirname) not in ['.', '']
+
+- name: Render BGP communities CSV locally
+  ansible.builtin.template:
+    src: bgp_communities.csv.j2
+    dest: "{{ bgp_communities_output_path }}"
+    mode: "0644"
+  delegate_to: localhost
+  run_once: true

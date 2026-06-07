@@ -1,0 +1,3 @@
+---
+platform_packages_root: "{{ playbook_dir }}/assets/packages"
+platform_packages_stage_dir: /tmp/platform-packages

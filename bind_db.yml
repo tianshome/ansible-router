@@ -1,0 +1,9 @@
+---
+- name: Generate BIND reverse DB from inventory data
+  hosts: routers
+  connection: local
+  gather_facts: true
+  become: false
+  roles:
+    - bind_db
+

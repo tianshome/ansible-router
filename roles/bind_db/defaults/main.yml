@@ -1,0 +1,12 @@
+---
+# Local path (on the Ansible control node) to write the generated PTR zone file.
+bind_db_output_path: "{{ playbook_dir }}/output/db.ip6.arpa"
+
+# Group of hosts to export; defaults to the "routers" group if present.
+bind_db_inventory_group: routers
+
+# Default TTL placed at the top of the generated zone file.
+bind_db_default_ttl: 180
+
+bind_db_remote_path: /etc/bind/db.ip6.arpa
+bind9_service: bind9

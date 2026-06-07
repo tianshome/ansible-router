@@ -1,0 +1,8 @@
+---
+- name: Configure all BIRD routers
+  hosts: routers
+  become: true
+  roles:
+    # - nftables
+    - bird3
+    - iproute2_rules

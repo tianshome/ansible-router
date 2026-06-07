@@ -1,0 +1,20 @@
+---
+lg_binary_name: lg-agent
+lg_binary_root: "{{ playbook_dir }}/assets/binaries"
+lg_install_dir: /usr/local/bin
+lg_binary_path: "{{ lg_install_dir }}/{{ lg_binary_name }}"
+
+lg_service_name: lg-agent
+
+lg_agent_id: "{{ router_name }}"
+lg_display_name: "{{ looking_glass.display_name }}"
+lg_source_v4: "{{ looking_glass.source_v4 | default('') }}"
+lg_source_v6: "{{ looking_glass.source_v6 | default('') }}"
+
+lg_worker_url: ""
+lg_secret: ""
+lg_pubkey: ""
+
+lg_babel_report_interval: "{{ babel_report_interval | default('') }}"
+lg_babel_sample_interval: "{{ babel_sample_interval | default('') }}"
+lg_agent_address: "{{ (ibgp.loopback | default('')).split('/')[0] }}"

@@ -1,0 +1,13 @@
+---
+# Local path (on the Ansible control node) to write the generated geofeed CSV.
+geofeed_output_path: "{{ playbook_dir }}/output/geofeed.csv"
+
+# Local path (on the Ansible control node) to write the filtered geofeed CSV.
+geofeed_large_output_path: "{{ playbook_dir }}/output/geofeed-large.csv"
+
+# Maximum prefix lengths for the filtered geofeed CSV.
+geofeed_large_prefixlen_v4: 24
+geofeed_large_prefixlen_v6: 64
+
+# Group of hosts to export; defaults to the "routers" group if present.
+geofeed_inventory_group: routers

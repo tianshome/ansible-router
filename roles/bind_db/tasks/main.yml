@@ -1,0 +1,29 @@
+---
+- name: Ensure bind_db output directory exists
+  ansible.builtin.file:
+    path: "{{ bind_db_output_path | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  run_once: true
+  when: (bind_db_output_path | dirname) not in ['.', '']
+
+- name: Render BIND reverse DB locally
+  ansible.builtin.template:
+    src: bind.db.j2
+    dest: "{{ bind_db_output_path }}"
+    mode: "0644"
+  delegate_to: localhost
+  run_once: true
+
+- name: Copy BIND reverse DB to router
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/output/db.ip6.arpa"
+    dest: "/etc/bind/db.ip6.arpa"
+    mode: "0644"
+  notify: Reload bind9
+
+- name: Reload bind9
+  service:
+    name: "{{ bind9_service }}"
+    state: reloaded

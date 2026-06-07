@@ -1,0 +1,7 @@
+iproute2_iprules: []
+
+iproute2_rules_manifest_path: /etc/iproute2/ansible-iprules.json
+iproute2_rules_state_path: /etc/iproute2/ansible-iprules.state.json
+iproute2_rules_apply_script_path: /usr/local/sbin/apply-rules
+iproute2_rules_cleanup_script_path: /usr/local/sbin/iproute2-rules-cleanup
+iproute2_rules_networking_service_name: networking

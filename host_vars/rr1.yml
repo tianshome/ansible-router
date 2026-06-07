@@ -1,0 +1,72 @@
+# Example: iBGP Route Reflector 1 (Region A)
+router_id: 192.0.2.1
+router_ld2_id: 1
+router_name: rr1
+
+router_rdns: rr1
+ipv4_src: 192.0.2.1
+
+looking_glass:
+  display_name: "Region A, RR1"
+  source_v4: 192.0.2.1
+  source_v6: 2001:db8:1::1
+
+v6_border: true
+
+# --- iBGP Route Reflector Configuration ---
+# This router is a route reflector for Region A.
+# It peers with rr2 (another reflector) and has client1 as an RR client.
+ibgp:
+  loopback: fd00::1/128
+  rr_cluster_id: 0.0.0.1  # Region A cluster
+  rr_clients:
+    - client1
+  export_filters:
+    - interface: eth0
+
+# --- eBGP Example (optional) ---
+# Uncomment and customize to add eBGP sessions.
+# ebgp:
+#   - name: upstream_v6
+#     local_as: 64513
+#     src: 2001:db8:1::1
+#     neighbor: 2001:db8:ffff::1
+#     neighbor_as: 64515
+#     password: YOUR_PASSWORD_HERE
+#     imported_bgp_masks:
+#       - "[= * =]"
+
+# --- Babel IGP ---
+babel:
+  area: 0
+  interfaces:
+    - name: tap_region_a
+      neighbors:
+        # client1
+        - fe80::1
+
+    - name: tap_backbone
+      neighbors:
+        # rr2
+        - fe80::2
+
+# --- Static Interfaces ---
+static_interfaces:
+  - name: tap_region_a
+    addresses:
+      - 2001:db8:1:0:1::1/96
+      - 192.0.2.1/24
+
+  - name: tap_backbone
+    addresses:
+      - 2001:db8:ff:0:1::1/96
+      - 10.255.0.1/24
+
+  - name: lo
+    addresses:
+      - 2001:db8:1::1/128
+      # Anycast addresses announced via eBGP
+      - 2001:db8:1::/48
+
+geofeed:
+  location: US,US-NY,New York,10001

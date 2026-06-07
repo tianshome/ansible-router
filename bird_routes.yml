@@ -1,0 +1,5 @@
+---
+- hosts: routers
+  gather_facts: false
+  roles:
+    - bird_routes

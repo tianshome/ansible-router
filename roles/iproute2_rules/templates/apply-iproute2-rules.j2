@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MANIFEST="${1:-{{ iproute2_rules_manifest_path }}}"
+STATE="${2:-{{ iproute2_rules_state_path }}}"
+
+if [[ ! -f "$MANIFEST" ]]; then
+  echo "iproute2 rules manifest not found at $MANIFEST; nothing to apply." >&2
+  exit 0
+fi
+
+python3 - "$MANIFEST" "$STATE" <<'PYCODE'
+import json
+import os
+import subprocess
+import sys
+
+manifest_path = sys.argv[1]
+state_path = sys.argv[2] if len(sys.argv) > 2 else ""
+
+
+def load_rules(path):
+    if not path:
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return json.load(handle) or []
+    except FileNotFoundError:
+        return []
+    except json.JSONDecodeError as exc:
+        print(f"cannot parse manifest {path}: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def rule_key(rule):
+    return (
+        rule.get("family"),
+        rule.get("pref"),
+        rule.get("table"),
+        rule.get("direction"),
+        rule.get("cidr"),
+        rule.get("fwmark"),
+    )
+
+
+def normalize_rules(rules):
+    normalized = {}
+    for rule in rules:
+        family = rule.get("family")
+        direction = rule.get("direction")
+        cidr = rule.get("cidr")
+        pref = rule.get("pref")
+        table = rule.get("table")
+        fwmark = rule.get("fwmark")
+
+        if family not in ("v4", "v6") or direction not in ("from", "to"):
+            continue
+        if cidr is None or pref is None or table is None:
+            continue
+
+        normalized_rule = {
+            "family": family,
+            "direction": direction,
+            "cidr": cidr,
+            "pref": pref,
+            "table": table,
+        }
+        if fwmark is not None:
+            normalized_rule["fwmark"] = fwmark
+        normalized[rule_key(rule)] = normalized_rule
+    return normalized
+
+
+def run_rule(cmd, ignore_missing=False, ignore_exists=False):
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode == 0:
+        return
+
+    stderr = (result.stderr or "").strip()
+    stdout = (result.stdout or "").strip()
+
+    if ignore_missing and result.returncode == 2:
+        return
+    if ignore_exists and ("File exists" in stderr or "File exists" in stdout):
+        return
+    if ignore_missing and ("Cannot find" in stderr or "No such file" in stderr):
+        return
+
+    message = stderr or stdout
+    if message:
+        print(message, file=sys.stderr)
+    sys.exit(result.returncode)
+
+
+desired_raw = load_rules(manifest_path)
+applied_raw = load_rules(state_path)
+
+desired = normalize_rules(desired_raw)
+applied = normalize_rules(applied_raw)
+
+for key, rule in applied.items():
+    if key in desired:
+        continue
+    cmd = ["ip"]
+    if rule["family"] == "v6":
+        cmd.append("-6")
+    cmd += [
+        "rule",
+        "delete",
+        "pref",
+        str(rule["pref"]),
+    ]
+    if "fwmark" in rule:
+        cmd += ["fwmark", str(rule["fwmark"])]
+    cmd += [
+        rule["direction"],
+        str(rule["cidr"]),
+        "lookup",
+        str(rule["table"]),
+    ]
+    run_rule(cmd, ignore_missing=True)
+
+for rule in desired.values():
+    cmd = ["ip"]
+    if rule["family"] == "v6":
+        cmd.append("-6")
+    cmd += [
+        "rule",
+        "add",
+        "pref",
+        str(rule["pref"]),
+    ]
+    if "fwmark" in rule:
+        cmd += ["fwmark", str(rule["fwmark"])]
+    cmd += [
+        rule["direction"],
+        str(rule["cidr"]),
+        "lookup",
+        str(rule["table"]),
+    ]
+    run_rule(cmd, ignore_exists=True)
+
+if state_path:
+    state_dir = os.path.dirname(state_path)
+    if state_dir:
+        os.makedirs(state_dir, exist_ok=True)
+    with open(state_path, "w", encoding="utf-8") as handle:
+        json.dump(list(desired.values()), handle, indent=2)
+        handle.write("\n")
+PYCODE

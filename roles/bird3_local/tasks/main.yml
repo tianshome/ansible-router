@@ -1,0 +1,27 @@
+---
+- name: Ensure output directories exist
+  ansible.builtin.file:
+    path: "{{ bird3_local_output_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ groups[bird3_local_inventory_group] | default([]) }}"
+  delegate_to: localhost
+  run_once: true
+
+- name: Render bird.conf for each host
+  ansible.builtin.template:
+    src: "{{ role_path | dirname }}/bird3/templates/bird.conf.j2"
+    dest: "{{ bird3_local_output_dir }}/{{ item }}/bird.conf"
+    mode: "0644"
+  vars:
+    inventory_hostname: "{{ item }}"
+    router_id: "{{ hostvars[item].router_id | default('') }}"
+    router_name: "{{ hostvars[item].router_name | default(item) }}"
+    router_ld2_id: "{{ hostvars[item].router_ld2_id | default(0) }}"
+    babel: "{{ hostvars[item].babel | default(none) }}"
+    ibgp: "{{ hostvars[item].ibgp | default(none) }}"
+    ebgp: "{{ hostvars[item].ebgp | default(none) }}"
+    v6_border: "{{ hostvars[item].v6_border | default(false) }}"
+  loop: "{{ groups[bird3_local_inventory_group] | default([]) }}"
+  delegate_to: localhost
+  run_once: true

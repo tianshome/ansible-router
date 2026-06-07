@@ -1,0 +1,649 @@
+router id {{ router_id }};
+
+protocol device {
+  scan time {{ device_scan_time }};
+}
+
+define LOCAL_v4 = [  
+  {{ prefixes_v4 | join(',\n  ') }} 
+];
+
+filter local_v4_only {
+  if dest = RTD_UNREACHABLE then reject;
+  if (net ~ LOCAL_v4) then accept;
+  reject;
+};
+
+define LOCAL_v6 = [  
+  {{ prefixes_v6 | join(',\n  ') }} 
+];
+
+filter local_v6_only {
+  if (net ~ LOCAL_v6) then accept;
+  reject;
+};
+
+protocol kernel kernel_v4 {
+  learn;
+  ipv4 {
+    import filter {
+      if dest = RTD_UNREACHABLE then reject;
+      accept;
+    };
+    export filter local_v4_only;
+  };
+}
+
+protocol kernel kernel_v6 {
+  learn;
+  ipv6 {
+    import all;
+    export filter local_v6_only;
+  };
+}
+
+protocol direct direct_main {
+  ipv6 {
+    import all;
+  };
+  
+  ipv4 {
+    import all;
+  };
+}
+
+# Keep these babel tables compact.
+ipv4 table table_igp_v4;
+ipv6 table table_igp_v6;
+
+# ibgp tables for handling internet-scale backbone routes.
+ipv4 table table_ibgp_v4;
+ipv6 table table_ibgp_v6;
+
+protocol direct direct_igp {
+  ipv6 {
+    table table_igp_v6;
+    import filter {
+      if net = ::/0 then reject;
+      accept;
+    };
+  };
+  
+  ipv4 {
+    table table_igp_v4;
+    import all;
+  };
+}
+
+# Copy link-local routes from other routers to kernel table
+# for ibgp next hop resolution. 
+protocol pipe igp_to_master4 {
+    table table_igp_v4;
+    peer table master4;
+    export filter {
+      if dest = RTD_UNREACHABLE then reject;
+      if net = 0.0.0.0/0 then reject;
+      accept;
+    };
+    import none;
+}
+
+protocol pipe igp_to_master6 {
+    table table_igp_v6;
+    peer table master6;
+    export filter {
+      if dest = RTD_UNREACHABLE then reject;
+      if net = ::/0 then reject;
+      accept;
+    };
+    import none;
+}
+
+protocol pipe cold_potato_to_ibgp4 {
+    table master4;
+    peer table table_ibgp_v4;
+    export filter {
+      if (bgp_large_community ~ [ ({{ cold_potato_asn }}, *, *) ]) then {
+        preference = {{ cold_potato_preference }};
+        accept;
+      }
+      reject;
+    };
+    import none;
+}
+
+protocol pipe cold_potato_to_ibgp6 {
+    table master6;
+    peer table table_ibgp_v6;
+    export filter {
+      if (bgp_large_community ~ [ ({{ cold_potato_asn }}, *, *) ]) then {
+        preference = {{ cold_potato_preference }};
+        accept;
+      }
+      reject;
+    };
+    import none;
+}
+
+{% set babel_interfaces = (babel | default({}, true)).interfaces | default([]) %}
+
+{% if babel_interfaces %}
+filter exclude_unreachable {
+  if dest = RTD_UNREACHABLE then reject;
+  accept;
+}
+
+protocol babel babel_main {
+  ipv6 {
+    table table_igp_v6;
+    import filter {
+      if net = ::/0 then accept;
+      if (net ~ LOCAL_v6) then accept;
+      reject;
+    };
+    export filter {
+      if net = ::/0 then accept;
+      if (net ~ LOCAL_v6) then accept;
+      reject;
+    };
+  };
+
+  ipv4 {
+    table table_igp_v4;
+    import filter exclude_unreachable;
+    export filter exclude_unreachable;
+  };
+
+{%   for iface in babel_interfaces %}
+  interface "{{ iface.name }}" {
+    type {{ iface.babel_type | default(babel_default_interface_type) }};
+    rtt cost {{ iface.rtt_cost | default(babel_rtt_cost) }};
+    rtt min {{ iface.rtt_min | default(babel_rtt_min) }};
+    rtt max {{ iface.rtt_max | default(babel_rtt_max) }};
+    rxcost {{ iface.rxcost | default(babel_rxcost) }};
+
+    limit 6;
+    hello interval 5s;
+    update interval 30s;
+  };
+
+{%   endfor %}
+};
+
+{% endif %}
+
+# Copy kernel default route into IGP for Babel propagation.
+protocol pipe kernel_default_to_igp_v4 {
+    table master4;
+    peer table table_igp_v4;
+    export filter {
+      if net = 0.0.0.0/0 then accept;
+      reject;
+    };
+    import none;
+}
+
+protocol pipe kernel_default_to_igp_v6 {
+    table master6;
+    peer table table_igp_v6;
+    export filter {
+      if net = ::/0 then accept;
+      reject;
+    };
+    import none;
+}
+
+# Copy of local-only v4 in a separate table
+ipv4 table local_only_table;
+
+protocol pipe copy_local_only {
+    table master4;
+    peer table local_only_table;
+    export filter local_v4_only;
+    import none;
+}
+
+protocol kernel kernel_local_only {
+  learn;
+  kernel table {{ local_only_table_id }};
+
+  ipv4 {
+    table local_only_table;
+    import none;
+    export all;
+  };
+}
+
+{% if bgp_enabled | default(false) and (ibgp is defined) %}
+{%   set local_ibgp = ibgp %}
+{%   set local_name = router_name | default(local_ibgp.name | default(inventory_hostname), true) %}
+{%   set local_loopback = local_ibgp.loopback | default('') %}
+{%   set local_loopback_addr = (local_loopback.split('/')[0]) if local_loopback else None %}
+{%   set local_export_filters = local_ibgp.export_filters | default([], true) %}
+{%   set local_rr_clients = local_ibgp.rr_clients | default([], true) %}
+{%   set rr_cluster_id = local_ibgp.rr_cluster_id | default(None) %}
+{%   set local_is_rr = (rr_cluster_id is not none) %}
+{%   set host_list = groups.get('routers', groups.get('all', [])) %}
+{%   set peer_ns = namespace(peers=[]) %}
+{%   for host in host_list %}
+{%     set remote_vars = hostvars[host] | default({}) %}
+{%     set remote_ibgp = remote_vars.ibgp | default(None, true) %}
+{%     if host != inventory_hostname and remote_ibgp %}
+{%       set remote_name = remote_vars.router_name | default(remote_ibgp.name | default(host), true) %}
+{%       set remote_loopback = remote_ibgp.loopback | default('') %}
+{%       set remote_rr_clients = remote_ibgp.rr_clients | default([], true) %}
+{%       set remote_rr_cluster_id = remote_ibgp.rr_cluster_id | default(None) %}
+{%       set remote_is_rr = (remote_rr_cluster_id is not none) %}
+{%       set wants_session = false %}
+{%       set rr_client_side = false %}
+{%       if local_is_rr and remote_is_rr %}
+{%         set wants_session = true %}
+{%       elif local_is_rr and (remote_name in local_rr_clients) %}
+{%         set wants_session = true %}
+{%         set rr_client_side = true %}
+{%       elif (not local_is_rr) and remote_is_rr and (local_name in remote_rr_clients) %}
+{%         set wants_session = true %}
+{%       endif %}
+{%       if wants_session and remote_loopback %}
+{%         set existing = peer_ns.peers | selectattr('name', 'equalto', remote_name) | list %}
+{%         if existing | length == 0 %}
+{%           set peer_ns.peers = peer_ns.peers + [{'name': remote_name, 'loopback': remote_loopback, 'rr_client': rr_client_side}] %}
+{%         endif %}
+{%       endif %}
+{%     endif %}
+{%   endfor %}
+{%   set bgp_peers = peer_ns.peers | sort(attribute='name') %}
+
+{%   if local_loopback_addr %}
+filter ibgp_nexthop_rewrite {
+{%   for export_filter in local_export_filters %}
+{%     set iface_name = export_filter.interface | default(None) %}
+{%     set next_hop = export_filter.bgp_next_hop | default(local_loopback_addr) %}
+{%     set next_hop_override = export_filter.bgp_next_hop | default({'v4': router_id, 'v6': local_loopback_addr}) %}
+{%     if iface_name %}
+  if ifname = "{{ iface_name }}" then {
+    preference = 100;
+{%       if next_hop_override is mapping %}
+{%         set next_hop_v4 = next_hop_override.v4 | default(router_id) %}
+{%         set next_hop_v6 = next_hop_override.v6 | default(local_loopback_addr) %}
+{%         if next_hop_v4 or next_hop_v6 %}
+{%           if next_hop_v4 %}
+    if net.type = NET_IP4 then {
+      bgp_next_hop = {{ next_hop_v4 }};
+    }
+{%           endif %}
+{%           if next_hop_v6 %}
+    if net.type = NET_IP6 then {
+      bgp_next_hop = {{ next_hop_v6 }};
+    }
+{%           endif %}
+    preference = 100;
+{%         else %}
+{%         endif %}
+{%       else %}
+    bgp_next_hop = {{ next_hop }};
+{%       endif %}
+  }
+{%     endif %}
+{%   endfor %}
+  accept;
+}
+
+{%   for peer in bgp_peers %}
+protocol bgp ibgp_{{ peer.name | replace('-', '_') }} {
+  local as {{ bgp_asn }};
+  neighbor {{ peer.loopback.split('/')[0] }} as {{ bgp_asn }};
+  source address {{ local_loopback_addr }};
+  multihop 8;
+{%     if rr_cluster_id is not none %}
+  rr cluster id {{ rr_cluster_id }};
+{%     endif %}
+{%     if peer.rr_client %}
+  rr client;
+{%     endif %}
+
+  igp metric on;
+  path metric off;
+
+  hold time 30;
+  connect delay time 1;
+  connect retry time 3;
+
+  error wait time 5, 10;
+  error forget time 10;
+
+  ipv4 {
+    table table_ibgp_v4;
+    import all;
+    export filter ibgp_nexthop_rewrite;
+    gateway recursive;
+    add paths;
+
+    # Filtered to exclude "unreachable" routes (e.g., babel)
+    igp table master4;
+
+  };
+
+  ipv6 {
+    table table_ibgp_v6;
+    import all;
+    export filter ibgp_nexthop_rewrite;
+    gateway recursive;
+    add paths;
+
+    igp table master6;
+  };
+}
+
+{%   endfor %}
+
+
+protocol kernel kernel_ibgp_v4 {
+  learn;
+  kernel table {{ bgp_kernel_table_id }};
+
+  ipv4 {
+    table table_ibgp_v4;
+    import filter {
+      # Rejected cold-potato routes (exported to peers but not installed locally)
+      if (bgp_large_community ~ [ ({{ cold_potato_asn }}, {{ cold_potato_rejected_ld1 }}, *) ]) then reject;
+      if dest = RTD_UNREACHABLE then reject;
+      preference = 1000;
+      accept;
+    };
+    export filter {
+      if dest = RTD_UNREACHABLE then reject;
+      accept;
+    };
+  };
+}
+
+protocol kernel kernel_ibgp_v6 {
+  learn;
+  kernel table {{ bgp_kernel_table_id }};
+
+  ipv6 {
+    table table_ibgp_v6;
+    import filter {
+      # Rejected cold-potato routes (exported to peers but not installed locally)
+      if (bgp_large_community ~ [ ({{ cold_potato_asn }}, {{ cold_potato_rejected_ld1 }}, *) ]) then reject;
+      accept;
+    };
+    export all;
+  };
+}
+
+# Ensure non-default v6 routes are included in main kernel v6 table.
+# (local interfaces, etc.)
+protocol pipe copy_local_v6 {
+    table master6;
+    peer table table_ibgp_v6;
+    export filter local_v6_only;
+    import none;
+}
+
+{%     if (v4_border | default(false)) %}
+# Broadcast default v4 route to iBGP from border routers.
+protocol pipe kernel_ibgp_v4_border {
+  table master4;
+  peer table table_ibgp_v4;
+
+  export filter {
+    preference = {{ hot_potato_preference }};
+    if net = 0.0.0.0/0 then accept;
+    reject;
+  };
+  import none;
+}
+{%     endif %}
+{%     if (v6_border | default(false)) %}
+# Broadcast default v6 route to iBGP from border routers.
+protocol pipe kernel_ibgp_v6_border {
+  table master6;
+  peer table table_ibgp_v6;
+
+  export filter {
+    preference = {{ hot_potato_preference }};
+    if net = ::/0 then accept;
+    reject;
+  };
+  import none;
+}
+{%     endif %}
+{%   endif %}
+{% endif %}
+
+
+{% if bgp_enabled | default(false) and (ebgp is defined) %}
+{%   set announced_v4_list = announced_v4 | default([], true) %}
+{%   set announced_v6_list = announced_v6 | default([], true) %}
+{%   set ebgp_list = [] %}
+{%   if ebgp is mapping %}
+{%     set ebgp_list = [ebgp] %}
+{%   elif ebgp is sequence %}
+{%     set ebgp_list = ebgp %}
+{%   endif %}
+{%   if ebgp_list %}
+
+define ANNOUNCED_v4 = [
+  {{ announced_v4_list | join(',\n  ') }}
+];
+
+define ANNOUNCED_v6 = [
+  {{ announced_v6_list | join(',\n  ') }}
+];
+
+{%     for session in ebgp_list %}
+{%       set local_asn = session.local_as %}
+{%       set src = session.src | default('') %}
+{%       set neighbor = session.neighbor %}
+{%       set neighbor_asn = session.neighbor_as %}
+{%       set password = session.password | default('') %}
+{%       set session_name = session.name | default('peer_' ~ loop.index) %}
+{%       set session_id = session_name | replace('-', '_') %}
+{%       set session_communities = session.bgp_communities | default([], true) %}
+{%       set session_large_communities = session.bgp_large_communities | default([], true) %}
+{%       set session_ext_communities = session.bgp_ext_communities | default([], true) %}
+{%       set session_imported_communities = session.imported_communities | default([], true) %}
+{%       set session_imported_large_communities = session.imported_large_communities | default([], true) %}
+{%       set session_imported_bgp_masks = session.imported_bgp_masks | default([], true) %}
+{%       set session_rejected_communities = session.rejected_communities | default([], true) %}
+{%       set session_rejected_bgp_masks = session.rejected_bgp_masks | default([], true) %}
+{%       set session_prepend = session.prepend | default([], true) %}
+{%       set session_export_non_local = session.export_non_local | default(false, true) %}
+{%       set session_export_default = session.export_default | default(false, true) %}
+{%       set session_export_full_table = session.export_full_table | default(false, true) %}
+{%       set session_add_paths = session.add_paths | default(false, true) %}
+function ebgp_import_reject_{{ session_id }}() -> bool {
+{%       if session_rejected_communities %}
+  if (bgp_community ~ [
+{%         for community in session_rejected_communities %}
+{%           set community_value = community if community is string else (community | join(', ')) %}
+    ({{ community_value }}){% if not loop.last %},{% endif %}
+{%         endfor %}
+  ]) then return true;
+{%       endif %}
+{%       if session_rejected_bgp_masks %}
+{%         for mask in session_rejected_bgp_masks %}
+  if (bgp_path ~ {{ mask }}) then return true;
+{%         endfor %}
+{%       endif %}
+  return false;
+}
+
+function ebgp_import_accept_{{ session_id }}() -> bool {
+{%       if session_imported_communities %}
+  if (bgp_community ~ [
+{%         for community in session_imported_communities %}
+{%           set community_value = community if community is string else (community | join(', ')) %}
+    ({{ community_value }}){% if not loop.last %},{% endif %}
+{%         endfor %}
+  ]) then return true;
+{%       endif %}
+{%       if session_imported_large_communities %}
+  if (bgp_large_community ~ [
+{%         for community in session_imported_large_communities %}
+{%           set community_value = community if community is string else (community | join(', ')) %}
+    ({{ community_value }}){% if not loop.last %},{% endif %}
+{%         endfor %}
+  ]) then return true;
+{%       endif %}
+{%       if session_imported_bgp_masks %}
+{%         for mask in session_imported_bgp_masks %}
+  if (bgp_path ~ {{ mask }}) then return true;
+{%         endfor %}
+{%       endif %}
+  return false;
+}
+
+filter ebgp_import_{{ session_id }} {
+  if ebgp_import_reject_{{ session_id }}() then reject;
+  if ebgp_import_accept_{{ session_id }}() then {
+    bgp_large_community.add(({{ cold_potato_asn }}, {{ router_ld2_id }}, {{ neighbor_asn }}));
+    accept;
+  }
+  reject;
+};
+
+function ebgp_export_reject_v4_{{ session_id }}() -> bool {
+  if net = 0.0.0.0/0 then {
+{%       if session_export_default %}
+    return false;
+{%       else %}
+    return true;
+{%       endif %}
+  }
+  if (bgp_path.len = 0) then return true;
+  return false;
+}
+
+function ebgp_export_accept_v4_{{ session_id }}() -> bool {
+  if net = 0.0.0.0/0 then {
+{%       if session_export_default %}
+    return true;
+{%       else %}
+    return false;
+{%       endif %}
+  }
+  if (net ~ ANNOUNCED_v4) then return true;
+{%       if session_export_non_local %}
+  if (bgp_large_community ~ [ ({{ cold_potato_asn }}, *, *) ]) then return true;
+{%       endif %}
+  return false;
+}
+
+filter ebgp_export_v4_{{ session_id }} {
+{%       for community in session_communities %}
+{%         set community_value = community if community is string else (community | join(', ')) %}
+  bgp_community.add(({{ community_value }}));
+{%       endfor %}
+{%       for community in session_large_communities %}
+{%         set community_value = community if community is string else (community | join(', ')) %}
+  bgp_large_community.add(({{ community_value }}));
+{%       endfor %}
+{%       for community in session_ext_communities %}
+{%         set community_value = community if community is string else (community | join(', ')) %}
+  bgp_ext_community.add(({{ community_value }}));
+{%       endfor %}
+{%       for prepend in session_prepend %}
+  bgp_path.prepend({{ prepend }});
+{%       endfor %}
+
+  if ebgp_export_reject_v4_{{ session_id }}() then reject;
+  if ebgp_export_accept_v4_{{ session_id }}() then {
+    bgp_large_community.add(({{ cold_potato_asn }}, {{ router_ld2_id }}, {{ neighbor_asn }}));
+    accept;
+  }
+  reject;
+};
+
+function ebgp_export_reject_v6_{{ session_id }}() -> bool {
+  if net = ::/0 then {
+{%       if session_export_default %}
+    return false;
+{%       else %}
+    return true;
+{%       endif %}
+  }
+  return false;
+}
+
+function ebgp_export_accept_v6_{{ session_id }}() -> bool {
+  if net = ::/0 then {
+{%       if session_export_default %}
+    return true;
+{%       else %}
+    return false;
+{%       endif %}
+  }
+  if (net ~ ANNOUNCED_v6) then return true;
+{%       if session_export_non_local %}
+  if (bgp_large_community ~ [ ({{ cold_potato_asn }}, *, *) ]) then return true;
+{%       endif %}
+  return false;
+}
+
+filter ebgp_export_v6_{{ session_id }} {
+{%       for community in session_communities %}
+{%         set community_value = community if community is string else (community | join(', ')) %}
+  bgp_community.add(({{ community_value }}));
+{%       endfor %}
+{%       for community in session_large_communities %}
+{%         set community_value = community if community is string else (community | join(', ')) %}
+  bgp_large_community.add(({{ community_value }}));
+{%       endfor %}
+{%       for community in session_ext_communities %}
+{%         set community_value = community if community is string else (community | join(', ')) %}
+  bgp_ext_community.add(({{ community_value }}));
+{%       endfor %}
+{%       for prepend in session_prepend %}
+  bgp_path.prepend({{ prepend }});
+{%       endfor %}
+
+  if ebgp_export_reject_v6_{{ session_id }}() then reject;
+  if ebgp_export_accept_v6_{{ session_id }}() then {
+    bgp_large_community.add(({{ cold_potato_asn }}, {{ router_ld2_id }}, {{ neighbor_asn }}));
+    accept;
+  }
+  reject;
+};
+
+protocol bgp ebgp_{{ session_id }} {
+  local as {{ local_asn }};
+  source address {{ src }};
+  ipv4 {
+{%       if session_export_full_table %}
+    table table_ibgp_v4;
+{%       endif %}
+{%       if session_add_paths %}
+    add paths;
+{%       endif %}
+#    import keep filtered on;
+
+    import filter ebgp_import_{{ session_id }};
+    export filter ebgp_export_v4_{{ session_id }};
+  };
+  ipv6 {
+{%       if session_export_full_table %}
+    table table_ibgp_v6;
+{%       endif %}
+{%       if session_add_paths %}
+    add paths;
+{%       endif %}
+    import keep filtered on;
+
+    import filter ebgp_import_{{ session_id }};
+    export filter ebgp_export_v6_{{ session_id }};
+  };
+  graceful restart on;
+  multihop;
+  neighbor {{ neighbor }} as {{ neighbor_asn }};
+{%       if password %}
+  password "{{ password }}";
+  authentication md5;
+{%       endif %}
+}
+{%     endfor %}
+
+{%   endif %}
+{% endif %}

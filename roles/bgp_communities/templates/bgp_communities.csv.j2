@@ -1,0 +1,26 @@
+{#jinja2: trim_blocks: True, lstrip_blocks: True #}
+{#-
+Generated bgp_communities.csv from inventory/host_vars.
+
+Output format:
+  local_as:neighbor_as:router_id,Learned at router_rdns from ASneighbor_as
+-#}
+{%- set group_name = bgp_communities_inventory_group | default('routers') -%}
+{%- set hosts = groups.get(group_name, []) | sort -%}
+{%- set lines = [] -%}
+
+{%- for host in hosts -%}
+{%-   set hv = hostvars.get(host, {}) -%}
+{%-   set router_rdns = hv.router_rdns | default(host, true) -%}
+{%-   set router_id = hv.router_ld2_id | default(router_rdns, true) -%}
+{%-   set ebgp_peers = hv.ebgp | default([], true) -%}
+{%-   for peer in ebgp_peers -%}
+{%-     set local_as = peer.local_as | default('', true) -%}
+{%-     set neighbor_as = peer.neighbor_as | default('', true) -%}
+{%-     if local_as and neighbor_as and router_id -%}
+{%-       set _ = lines.append(local_as ~ ':' ~ neighbor_as ~ ':' ~ router_id ~ ',Learned at ' ~ router_rdns ~ ' from AS' ~ neighbor_as) -%}
+{%-     endif -%}
+{%-   endfor -%}
+{%- endfor -%}
+
+{{ lines | join('\n') }}

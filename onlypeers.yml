@@ -1,0 +1,6 @@
+---
+- name: Configure all BIRD routers
+  hosts: routers
+  become: true
+  roles:
+    - onlypeers

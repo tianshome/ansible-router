@@ -1,0 +1,6 @@
+---
+# Default DNS list when not provided per interface
+default_dns6: []
+
+# Netplan renderer for Ubuntu hosts; override if using NetworkManager
+netplan_renderer: networkd

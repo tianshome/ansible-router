@@ -1,0 +1,49 @@
+{#jinja2: trim_blocks: True, lstrip_blocks: True #}
+{#-
+Generated geofeed.csv from inventory/host_vars.
+
+Output format:
+  prefix,country,region,city,postal_code
+
+The "location" value is expected to be a comma-separated string with 4 fields.
+-#}
+{%- set allowed = (geofeed | default({}, true)).included_subnets | default([]) -%}
+{%- set group_name = geofeed_inventory_group | default('routers') -%}
+{%- set hosts = groups.get(group_name, []) | sort -%}
+{%- set lines = [] -%}
+
+{%- for host in hosts -%}
+{%-   set hv = hostvars.get(host, {}) -%}
+{%-   set router_label = hv.router_name | default('', true) -%}
+{%-   set host_geo = hv.geofeed | default({}, true) -%}
+{%-   set location = host_geo.location | default((geofeed | default({}, true)).location | default('', true), true) -%}
+{%-   set from_ifaces = (hv.static_interfaces | default([])) | geofeed_interface_prefixes(allowed) -%}
+{%-   set extra = (host_geo.prefixes | default([])) | geofeed_filter_prefixes(allowed) -%}
+{%-   set prefixes = (from_ifaces + extra) | geofeed_sort_prefixes -%}
+{%-   set overrides = (geofeed | default({}, true)).overrides | default([]) -%}
+{%-   set entries = prefixes | geofeed_apply_overrides(overrides, location) -%}
+{%-   set missing = entries | selectattr('location', 'equalto', '') | list -%}
+{%-   set entries_with_location = entries | rejectattr('location', 'equalto', '') | list -%}
+
+{%-   if router_label -%}
+{%-     set _ = lines.append('# ' ~ router_label) -%}
+{%-   else -%}
+{%-     set _ = lines.append('#') -%}
+{%-   endif -%}
+
+{%-   if (prefixes | length) > 0 and (missing | length) > 0 -%}
+{%-     set _ = lines.append('# WARNING: missing geofeed.location for ' ~ host) -%}
+{%-   endif -%}
+
+{%-   if (entries_with_location | length) > 0 -%}
+{%-     for entry in entries_with_location -%}
+{%-       set _ = lines.append(entry.prefix ~ ',' ~ entry.location) -%}
+{%-     endfor -%}
+{%-   endif -%}
+
+{%-   if not loop.last -%}
+{%-     set _ = lines.append('') -%}
+{%-   endif -%}
+{%- endfor -%}
+
+{{ lines | join('\n') }}

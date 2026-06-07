@@ -1,0 +1,44 @@
+---
+- name: Gather eBGP route statistics
+  when: ebgp is defined
+  block:
+    - name: Normalize ebgp into a list
+      ansible.builtin.set_fact:
+        _ebgp_sessions: "{{ [ebgp] if ebgp is mapping else ebgp }}"
+
+    - name: Query birdc for each ebgp session
+      ansible.builtin.command: "birdc show protocol all ebgp_{{ item.name | regex_replace('-', '_') }}"
+      register: _birdc_results
+      loop: "{{ _ebgp_sessions }}"
+      changed_when: false
+      failed_when: false
+
+    - name: Parse route counts from birdc output
+      ansible.builtin.set_fact:
+        _route_stats: "{{ _route_stats | default([]) + [stat] }}"
+      loop: "{{ _birdc_results.results }}"
+      vars:
+        routes_line: "{{ item.stdout | regex_search('Routes:\\s+[0-9]+.*') | default('Routes: 0 imported, 0 filtered, 0 exported, 0 preferred') }}"
+        stat:
+          name: "{{ item.item.name }}"
+          imported: "{{ routes_line | regex_replace('.*?([0-9]+) imported.*', '\\1') | int }}"
+          filtered: "{{ routes_line | regex_replace('.*?([0-9]+) filtered.*', '\\1') | int }}"
+          exported: "{{ routes_line | regex_replace('.*?([0-9]+) exported.*', '\\1') | int }}"
+          preferred: "{{ routes_line | regex_replace('.*?([0-9]+) preferred.*', '\\1') | int }}"
+
+    - name: Set final ebgp route stats fact
+      ansible.builtin.set_fact:
+        ebgp_route_stats: "{{ _route_stats | default([]) }}"
+
+    - name: Display route statistics
+      ansible.builtin.debug:
+        msg: |-
+          {% for s in _route_stats -%}
+          {{ '%-35s' | format(s.name) }}{{ '%7d imported' | format(s.imported) }}, {{ '%7d filtered' | format(s.filtered) }}, {{ '%6d exported' | format(s.exported) }}, {{ '%6d preferred' | format(s.preferred) }}
+          {% endfor %}
+      when: _route_stats | default([]) | length > 0
+
+- name: No eBGP sessions configured
+  ansible.builtin.debug:
+    msg: "No eBGP sessions configured on {{ inventory_hostname }}"
+  when: ebgp is not defined

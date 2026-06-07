@@ -1,0 +1,7 @@
+---
+- name: Configure static IP on Ubuntu 20.04+ and Debian 12+
+  hosts: routers
+  become: true
+  roles:
+    - ip
+    - iproute2_rules

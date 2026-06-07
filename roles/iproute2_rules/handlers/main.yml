@@ -1,0 +1,11 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: ansible_service_mgr == 'systemd'
+
+- name: Apply iproute2 rules
+  ansible.builtin.command: >
+    {{ iproute2_rules_apply_script_path }}
+    {{ iproute2_rules_manifest_path }}
+    {{ iproute2_rules_state_path }}

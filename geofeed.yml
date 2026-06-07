@@ -1,0 +1,8 @@
+---
+- name: Generate geofeed.csv from inventory data
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  roles:
+    - geofeed

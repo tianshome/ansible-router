@@ -1,0 +1,6 @@
+---
+- name: Deploy looking glass agents
+  hosts: routers
+  become: true
+  roles:
+    - looking_glass

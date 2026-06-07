@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MANIFEST="${1:-{{ iproute2_rules_state_path }}}"
+
+if [[ ! -f "$MANIFEST" ]]; then
+  echo "iproute2 rules file not found at $MANIFEST; nothing to clean." >&2
+  exit 0
+fi
+
+python3 - "$MANIFEST" <<'PYCODE'
+import json
+import subprocess
+import sys
+
+manifest_path = sys.argv[1]
+try:
+    with open(manifest_path, "r", encoding="utf-8") as handle:
+        rules = json.load(handle) or []
+except FileNotFoundError:
+    sys.exit(0)
+except json.JSONDecodeError as exc:
+    print(f"cannot parse manifest {manifest_path}: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+for rule in rules:
+    family = rule.get("family")
+    direction = rule.get("direction")
+    cidr = rule.get("cidr")
+    pref = rule.get("pref")
+    table = rule.get("table")
+    fwmark = rule.get("fwmark")
+
+    if family not in ("v4", "v6") or direction not in ("from", "to"):
+        continue
+    if cidr is None or pref is None or table is None:
+        continue
+
+    cmd = ["ip"]
+    if family == "v6":
+        cmd.append("-6")
+    cmd += ["rule", "delete", "pref", str(pref)]
+    if fwmark is not None:
+        cmd += ["fwmark", str(fwmark)]
+    cmd += [direction, str(cidr), "lookup", str(table)]
+
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode in (0, 2):
+        continue
+    if "Cannot find" in result.stderr or "No such file" in result.stderr:
+        continue
+
+    message = result.stderr.strip() or result.stdout.strip()
+    if message:
+        print(message, file=sys.stderr)
+    sys.exit(result.returncode)
+PYCODE
